@@ -182,7 +182,7 @@ class OrderBuilder:
                 signer_account = signer
 
             # Create Web3 instance
-            rpc_url = RPC_URLS_BY_CHAIN_ID[chain_id]
+            rpc_url = opts.rpc_url or RPC_URLS_BY_CHAIN_ID[chain_id]
             web3 = Web3(Web3.HTTPProvider(rpc_url))
 
             # Inject POA middleware for BNB chain (required for extraData validation)

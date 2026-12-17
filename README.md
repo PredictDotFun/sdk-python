@@ -552,6 +552,145 @@ from predict_sdk import (
 )
 ```
 
+## Trading on the Predict exchange
+
+Markets trade on one of two protocols, given by their category's `protocol` field in the API:
+
+- `LEGACY`: the CTF exchanges, traded with the `OrderBuilder` as described above.
+- `PREDICT`: the Predict exchange, traded with the `PredictOrderBuilder` and the `/v2/orders` API.
+
+A BUY needs a USDT allowance to the exchange, set below via `run_approvals`. A SELL needs no approval.
+
+```python
+from predict_sdk import ChainId, LimitHelperInput, Side
+from predict_sdk.predict import (
+    BuildPredictOrderInput,
+    PredictApprovalOperation,
+    PredictApprovalScope,
+    PredictCreateOrderOptions,
+    PredictOrderBuilder,
+    PredictOrderBuilderOptions,
+    PredictOrderStrategy,
+    SelfTradePrevention,
+    TimeInForce,
+)
+
+# Pass PredictOrderBuilderOptions(predict_account=...) to trade from a Predict account
+builder = PredictOrderBuilder.make(ChainId.BNB_MAINNET, "0xYOUR_PRIVATE_KEY")
+
+builder.run_approvals(
+    builder.get_approval_steps(PredictApprovalScope(PredictApprovalOperation.TRADE, Side.BUY))
+)
+
+amounts = builder.get_limit_order_amounts(
+    LimitHelperInput(
+        side=Side.BUY,
+        price_per_share_wei=400_000_000_000_000_000,  # 0.4 USDT
+        quantity_wei=10_000_000_000_000_000_000,  # 10 shares
+    )
+)
+
+order = builder.build_order(
+    PredictOrderStrategy.LIMIT,
+    BuildPredictOrderInput(
+        side=Side.BUY,
+        position_id="OUTCOME_POSITION_ID",  # The outcome's `positionId` from the API
+        maker_amount=amounts.maker_amount,
+        taker_amount=amounts.taker_amount,
+    ),
+)
+
+signed_order = builder.sign_typed_data_order(builder.build_typed_data(order))
+
+# The JSON body for `POST /v2/orders`. MARKET orders use TimeInForce.IOC or TimeInForce.FOK,
+# with the amounts from `get_market_order_amounts` and PredictOrderStrategy.MARKET.
+body = builder.build_create_order_body(
+    signed_order,
+    amounts,
+    PredictCreateOrderOptions(
+        time_in_force=TimeInForce.GTD,
+        self_trade_prevention=SelfTradePrevention.CANCEL_MAKER,
+    ),
+)
+```
+
+Remove orders via `POST /v2/orders/remove`. To cancel on-chain instead, pass the signed orders to `builder.cancel_orders(orders)`; the cancellation takes effect after a short block delay.
+
+### Fees on the Predict exchange
+
+Each side of a fill pays `rate × (p(1 - p))^fee_exponent` per share, in USDT, where `p` is the fill's price and `rate` is the market's `fee_rate_bps` for the taker or `maker_fee_bps` for the maker. A buyer pays the fee on top of what the order spends, and a seller has it taken from the proceeds. The fee is not part of the signed order, so `get_market_order_amounts` and `get_limit_order_amounts` leave it out.
+
+To place a buy, the balance must cover `maker_amount` plus the most fee the order could ever be charged, which `get_predict_max_fee` returns. An order that may take could fill as low as the book's lowest price, so with a `fee_exponent` of 1 it holds nearly the full rate whatever the book's price. Only the actual fee is charged when it fills.
+
+The fee helpers take the market's fee parameters from `GET /markets`. A referred wallet pays a discounted taker rate. Pass `takerFeeBps` from `GET /v2/orders/fee-estimate` as `fee_rate_bps` to price its fees exactly.
+
+```python
+from predict_sdk import MarketHelperValueInput, Side
+from predict_sdk.predict import PredictBidTerms, PredictMarketFees, TimeInForce, get_predict_max_fee
+
+# `feeRateBps`, `makerFeeBps`, `feeExponent` and `decimalPrecision` from `GET /markets`
+fees = PredictMarketFees(
+    fee_rate_bps=market["feeRateBps"],
+    maker_fee_bps=market["makerFeeBps"],
+    fee_exponent=market["feeExponent"],
+    decimal_precision=market["decimalPrecision"],
+)
+
+# A MARKET buy where the 50 USDT is the total to spend, fee included
+amounts = builder.get_market_buy_amounts_with_fee(
+    MarketHelperValueInput(side=Side.BUY, value_wei=50 * 10**18, slippage_bps=100), book, fees
+)
+# amounts.fee_wei: the estimated fee at the book's current prices
+# amounts.max_fee_wei: the most it can be charged, held on top of `maker_amount` when the order is created
+
+# The largest MARKET buy the whole balance can place, if you have no other open bids in the market
+max_amounts = builder.get_max_market_buy_amounts(builder.balance_of(), book, fees, slippage_bps=100)
+
+# What a LIMIT buy holds on top of its `maker_amount`
+limit_amounts = builder.get_limit_order_amounts(limit_input)
+held = get_predict_max_fee(
+    fees,
+    PredictBidTerms(limit_amounts.maker_amount, limit_amounts.taker_amount, TimeInForce.GTD),
+)
+```
+
+`get_max_market_buy_amounts` doesn't account for your open orders. When the order is created, the API also counts what your other open bids in the same market reserve, on either outcome, so an order sized from the whole balance can be rejected with `create_order_insufficient_collateral_balance`. Subtract what they reserve from the balance you pass.
+
+### Split, merge, convert, reduce and redeem
+
+Every operation needs an authorization: from `POST /v1/gateway/authorize` for the same operation, id and amount, or for `redeem` from `POST /v1/gateway/authorize/redeem` for the same batches. The Gateway always checks it on the operations that create positions (split, the set splits, `convert_no`), but on the exits (merge, the set merges, `reduce`, `redeem`) only while its `signatureRequired()` is on; while it is off, the exits can be called without one. A split also needs the `PredictApprovalOperation.SPLIT` approval.
+
+```python
+from predict_sdk.predict import (
+    GatewayAuthorization,
+    PredictRedemption,
+    get_condition_id,
+    group_redemptions,
+)
+
+condition_id = get_condition_id(position_id)  # `get_category_id` for the YES and NO set operations
+amount = 10_000_000_000_000_000_000  # 10 USDT
+
+# The response of `POST /v1/gateway/authorize` with
+# {"operation": "SPLIT", "id": str(condition_id), "amount": str(amount)}
+auth = GatewayAuthorization.from_api(response)
+
+builder.split(condition_id, amount, auth)
+
+# A stack position settles with `GatewayOperation.REDUCE`, its position id and amount
+builder.reduce(stack_position_id, amount, reduce_auth)
+
+# Redemptions can span markets. The authorization is for their grouping into the Gateway's batches
+redemptions = [PredictRedemption(position_id=position_id, amount=amount)]
+batches = group_redemptions(redemptions)
+# The response of `POST /v1/gateway/authorize/redeem` with
+# {"positionIds": [[str(i) for i in batch] for batch in batches.position_ids],
+#  "amounts": [[str(a) for a in batch] for batch in batches.amounts]}
+redeem_auth = GatewayAuthorization.from_api(redeem_response)
+
+builder.redeem(redemptions, redeem_auth)
+```
+
 ## Requirements
 
 - Python >= 3.10

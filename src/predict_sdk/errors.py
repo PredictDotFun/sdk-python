@@ -26,8 +26,8 @@ class InvalidQuantityError(PredictSDKError):
 class InvalidExpirationError(PredictSDKError):
     """Raised when the expiration is invalid."""
 
-    def __init__(self) -> None:
-        super().__init__("Invalid expiration. Must be in the future.")
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or "Invalid expiration. Must be in the future.")
 
 
 class FailedOrderSignError(PredictSDKError):

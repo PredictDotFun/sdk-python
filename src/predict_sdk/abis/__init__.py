@@ -30,6 +30,9 @@ YIELD_BEARING_CONDITIONAL_TOKENS_ABI: list[dict[str, Any]] = _load_abi(
 ERC20_ABI: list[dict[str, Any]] = _load_abi("ERC20.json")
 KERNEL_ABI: list[dict[str, Any]] = _load_abi("Kernel.json")
 ECDSA_VALIDATOR_ABI: list[dict[str, Any]] = _load_abi("ECDSAValidator.json")
+PREDICT_EXCHANGE_ABI: list[dict[str, Any]] = _load_abi("PredictExchange.json")
+PREDICT_POSITION_ABI: list[dict[str, Any]] = _load_abi("PredictPosition.json")
+PREDICT_GATEWAY_ABI: list[dict[str, Any]] = _load_abi("PredictGateway.json")
 
 __all__ = [
     "CTF_EXCHANGE_ABI",
@@ -40,4 +43,7 @@ __all__ = [
     "ERC20_ABI",
     "KERNEL_ABI",
     "ECDSA_VALIDATOR_ABI",
+    "PREDICT_EXCHANGE_ABI",
+    "PREDICT_POSITION_ABI",
+    "PREDICT_GATEWAY_ABI",
 ]

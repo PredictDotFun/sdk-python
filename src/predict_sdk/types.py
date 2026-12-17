@@ -253,12 +253,17 @@ class OrderBuilderOptions:
             exported wallet from the account's settings.
         generate_salt: Optional custom salt generator function.
         log_level: Logging level for the OrderBuilder.
+        rpc_url: Node to read and write through. Defaults to the chain's public
+            endpoint, which is a pool of nodes at differing heights, so a read
+            taken right after a write can be served the older state. Pass a
+            single node to read your own writes back.
     """
 
     precision: int = 18
     predict_account: Address | None = None
     generate_salt: Callable[[], str] | None = None
     log_level: LogLevel = "INFO"
+    rpc_url: str | None = None
 
 
 # Scoped Approvals
