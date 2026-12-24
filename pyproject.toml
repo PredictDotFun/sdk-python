@@ -29,9 +29,9 @@ dev = [
 
 [project.urls]
 Homepage = "https://predict.fun/"
-Documentation = "https://docs.predict.fun/developers"
-Repository = "https://github.com/prd-fun/predict-sdk-py"
-Issues = "https://github.com/prd-fun/predict-sdk-py/issues"
+Documentation = "https://dev.predict.fun/"
+Repository = "https://github.com/PredictDotFun/sdk-python"
+Issues = "https://github.com/PredictDotFun/sdk-python/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/predict_sdk"]
